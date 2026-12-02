@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Dupes — trouve l’équivalent moins cher</title>
+<meta name="description" content="Retrouve les équivalents moins chers des cosmétiques de grandes marques.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;700;800&family=Figtree:wght@400;500;600&display=swap">
+<style>
+:root{
+  --bg:#F4EFFA; --surface:#FFFFFF; --ink:#2A1A3F; --muted:#6E6283; --line:#E2D9EF;
+  --accent:#D6336C; --accent-ink:#FFFFFF; --save:#177A63; --save-bg:#DDF3EC; --bar:#E9E0F4;
+}
+@media (prefers-color-scheme:dark){
+  :root{--bg:#1A1226; --surface:#261A38; --ink:#F3ECFB; --muted:#B3A6C9; --line:#3B2D52;
+    --accent:#FF6B9F; --accent-ink:#2A1A3F; --save:#6FE0BE; --save-bg:#17372F; --bar:#3B2D52; color-scheme:dark}
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 16px/1.5 Figtree,system-ui,-apple-system,Segoe UI,sans-serif}
+.wrap{max-width:640px;margin:0 auto;padding:20px 16px 48px}
+h1{font:800 34px/1.05 "Bricolage Grotesque",system-ui,sans-serif;letter-spacing:-.02em;margin:8px 0 6px}
+.lead{color:var(--muted);margin:0 0 18px;max-width:46ch}
+.search{width:100%;padding:14px 16px;border:1.5px solid var(--line);border-radius:14px;background:var(--surface);color:var(--ink);font:inherit}
+.search:focus-visible,.chip:focus-visible,.more:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.chips{display:flex;gap:8px;overflow-x:auto;padding:12px 0 6px;scrollbar-width:none}
+.chip{flex:none;border:1.5px solid var(--line);background:var(--surface);color:var(--ink);border-radius:999px;padding:7px 14px;font:500 14px Figtree,sans-serif;cursor:pointer}
+.chip[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.count{color:var(--muted);font-size:14px;margin:14px 0 10px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:16px;margin-bottom:14px}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.side small{color:var(--muted);display:block;font-size:13px}
+.side b{display:block;font:700 16px/1.25 "Bricolage Grotesque",system-ui,sans-serif;margin:2px 0}
+.price{font:800 24px/1 "Bricolage Grotesque",system-ui,sans-serif}
+.price.old{color:var(--muted);text-decoration:line-through;text-decoration-thickness:2px}
+.save{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:14px;background:var(--save-bg);color:var(--save);border-radius:12px;padding:10px 12px;font-weight:600}
+.save strong{font:800 22px/1 "Bricolage Grotesque",system-ui,sans-serif}
+.score{margin-top:12px;font-size:14px;color:var(--muted)}
+.bar{height:8px;border-radius:99px;background:var(--bar);margin-top:6px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--accent);border-radius:99px}
+.more{margin-top:12px;background:none;border:0;color:var(--accent);font:600 14px Figtree,sans-serif;padding:6px 0;cursor:pointer}
+.detail{display:none;margin-top:6px;padding-top:12px;border-top:1px solid var(--line);font-size:14.5px}
+.detail.open{display:block}
+.detail p{margin:0 0 8px}
+.detail span{color:var(--muted)}
+.msg{text-align:center;color:var(--muted);padding:32px 12px}
+footer{margin-top:32px;color:var(--muted);font-size:13px;text-align:center}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Même effet, prix plus doux.</h1>
+  <p class="lead">Cherche un produit de grande marque et découvre son équivalent moins cher.</p>
+  <input id="q" class="search" type="search" placeholder="Produit ou marque (ex. Fenty, blush…)" aria-label="Rechercher un produit ou une marque" autocomplete="off">
+  <div class="chips" id="chips" role="group" aria-label="Catégories"></div>
+  <p class="count" id="count" aria-live="polite"></p>
+  <div id="list"><div class="msg">Chargement…</div></div>
+  <footer>Les prix sont indicatifs et peuvent varier selon les enseignes.</footer>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+// Réglages de ta base Supabase (clé publique, sans danger à publier)
+var SUPABASE_URL = "https://qytxhhqvgsafjrgrtzvg.supabase.co";
+var SUPABASE_KEY = "sb_publishable_jFrlkstXrj_t8b26iUzR6w_-TMvPT07";
+
+var db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+var DATA = [], cats = ["Tous"], state = {q:"", cat:"Tous"};
+
+function norm(s){return (s||"").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"")}
+function eur(n){return (Math.round(n*100)/100).toString().replace(".",",")+" €"}
+function esc(s){var d=document.createElement("div");d.textContent=s==null?"":s;return d.innerHTML}
+
+async function load(){
+  var res = await db.from("dupes").select(
+    "id,score_similarite,type,source,"+
+    "original:products!dupes_original_id_fkey(nom,prix,categorie,brands(nom)),"+
+    "dupe:products!dupes_dupe_id_fkey(nom,prix,brands(nom))"
+  ).order("score_similarite",{ascending:false});
+  if(res.error){
+    document.getElementById("list").innerHTML='<div class="msg">Impossible de charger les produits pour le moment. Réessaie dans quelques instants.</div>';
+    console.error(res.error); return;
+  }
+  DATA = res.data.filter(function(x){return x.original && x.dupe});
+  cats = ["Tous"].concat(DATA.map(function(x){return x.original.categorie}).filter(function(c,i,a){return c && a.indexOf(c)===i}));
+  renderChips(); render();
+}
+
+function render(){
+  var q = norm(state.q);
+  var rows = DATA.filter(function(x){
+    var hay = norm([x.original.brands&&x.original.brands.nom,x.original.nom,x.dupe.brands&&x.dupe.brands.nom,x.dupe.nom,x.original.categorie].join(" "));
+    return (state.cat==="Tous"||x.original.categorie===state.cat) && hay.indexOf(q)>-1;
+  });
+  document.getElementById("count").textContent = rows.length+" équivalent"+(rows.length>1?"s":"")+" trouvé"+(rows.length>1?"s":"");
+  if(!rows.length){document.getElementById("list").innerHTML='<div class="msg">Aucun résultat. Essaie un autre produit ou une autre marque.</div>';return}
+  var out = "";
+  rows.forEach(function(x,i){
+    var o=x.original, d=x.dupe, pct=Math.round((1-d.prix/o.prix)*100), gain=o.prix-d.prix;
+    out += '<article class="card"><div class="pair">'+
+      '<div class="side"><small>Original · '+esc(o.brands&&o.brands.nom)+'</small><b>'+esc(o.nom)+'</b><div class="price old">'+eur(o.prix)+'</div></div>'+
+      '<div class="side"><small>Dupe · '+esc(d.brands&&d.brands.nom)+'</small><b>'+esc(d.nom)+'</b><div class="price">'+eur(d.prix)+'</div></div></div>'+
+      '<div class="save"><span>Tu économises '+eur(gain)+'</span><strong>−'+pct+' %</strong></div>'+
+      '<div class="score">Ressemblance : '+x.score_similarite+' %<div class="bar"><i style="width:'+x.score_similarite+'%"></i></div></div>'+
+      '<button class="more" data-i="'+i+'" aria-expanded="false">Voir le détail</button>'+
+      '<div class="detail" id="d'+i+'"><p><span>Type de ressemblance :</span> '+esc(x.type)+'</p><p><span>Source :</span> '+esc(x.source)+'</p></div></article>';
+  });
+  document.getElementById("list").innerHTML = out;
+}
+
+function renderChips(){
+  var el = document.getElementById("chips"); el.innerHTML = "";
+  cats.forEach(function(c){
+    var b = document.createElement("button"); b.className = "chip"; b.textContent = c;
+    b.setAttribute("aria-pressed", String(c===state.cat));
+    b.onclick = function(){state.cat = c; renderChips(); render()};
+    el.appendChild(b);
+  });
+}
+
+document.getElementById("q").addEventListener("input",function(e){state.q = e.target.value; render()});
+document.getElementById("list").addEventListener("click",function(e){
+  var b = e.target.closest(".more"); if(!b) return;
+  var d = document.getElementById("d"+b.dataset.i), open = d.classList.toggle("open");
+  b.setAttribute("aria-expanded", String(open)); b.textContent = open ? "Masquer le détail" : "Voir le détail";
+});
+load();
+</script>
+</body>
+</html>
